@@ -23,13 +23,15 @@ brew "souther"
 
 ## What it installs
 
-`souther.jar` goes into the formula's `libexec`, and `bin/souther` is a launcher that runs it with
-`-Xss4m` — the stack the compiler is supported on, since every phase descends what it builds by
-recursion.
+The release's `souther`, the launcher with the jar appended, goes into the formula's `libexec`.
+What the JVM is started with (the stack the compiler is supported on, its object layout, a UTF-8
+locale where none is set) and the oldest Java it runs on are the launcher's, written by the build
+that made the jar, so nothing here states them.
 
-The launcher points `JAVA_HOME` at the `openjdk` this tap depends on. Souther's output is pinned to
-the Java 25 class-file version, so the launcher asks for 25 or later. An existing `JAVA_HOME` in the
-environment wins, so a machine that already has a JDK 25+ uses that one.
+`bin/souther` points `JAVA_HOME` at the `openjdk` this tap depends on and runs the launcher, which
+runs the Java `JAVA_HOME` names. An existing `JAVA_HOME` in the environment wins, so a machine that
+already has a JDK uses that one, and the launcher refuses it by name if it is older than the build
+needs.
 
 ## Usage
 
