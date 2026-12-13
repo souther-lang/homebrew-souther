@@ -5,7 +5,6 @@ class Souther < Formula
   # object layout, a UTF-8 locale where none is set) and the oldest Java that is let run it are the
   # build's, and stated nowhere here.
   url "https://github.com/souther-lang/souther/releases/download/v0.5.0/souther"
-  version "0.5.0"
   sha256 "556cf2848bcc4e8ae545532d85070eb194b073d86a610134eb99c0f7417b9021"
   license "EPL-2.0"
   # The release candidates were given a scheme so that they would outrank the version they carried,
