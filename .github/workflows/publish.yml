@@ -2,13 +2,16 @@
 name: brew pr-pull
 
 on:
-  # Labelling a green pull request `pr-pull` publishes it. The label is the whole trigger, so
-  # only someone who can label — someone with write access — can start a publish, and a pull
-  # request from a fork cannot start one on its own.
+  # Labelling `pr-pull` publishes a pull request from a branch of this repository. Only someone who
+  # can label (triage or write access) starts it. A fork's pull request is never published by a
+  # label: brew pr-pull evaluates the pull request's formula, and its bottles are what the pull
+  # request's own tests.yml uploaded, both with this workflow's write token, so a fork's would run
+  # code and publish bytes nobody here wrote.
   pull_request_target:
     types:
       - labeled
-  # Kept as the manual way in, for a pull request whose label event has already been spent.
+  # The manual way in: for a pull request whose label event has already been spent, and for a fork's
+  # pull request someone has read through and chooses to publish.
   workflow_dispatch:
     inputs:
       pull_request:
@@ -25,9 +28,15 @@ defaults:
 
 jobs:
   pr-pull:
+    # The label event of `pr-pull` itself, and not of any label added while it is there.
     if: >
-      github.event_name == 'workflow_dispatch' ||
-      contains(github.event.pull_request.labels.*.name, 'pr-pull')
+      github.event_name == 'workflow_dispatch' || (
+        github.event.label.name == 'pr-pull' &&
+        github.event.pull_request.head.repo.full_name == github.repository)
+    # One publish of a pull request at a time; a second waits and then finds it published.
+    concurrency:
+      group: pr-pull-${{ inputs.pull_request || github.event.pull_request.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -46,6 +55,28 @@ jobs:
         id: git_setup
         uses: Homebrew/actions/git-user-config@fd832223f9f99ebf0244dd20658680e5d4aca049 # 2026.08.03.2
 
+      # What is published is the commit whose tests passed: the head the label saw, or the one the
+      # dispatch names, and otherwise the pull request's head now. brew pr-pull takes the newest
+      # run's bottles whatever its conclusion, so every test-bot job on that commit has to have
+      # succeeded first, and a push after this fails pr-pull's own check of the head.
+      - name: Hold the head to green tests
+        id: head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GIVEN_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha }}
+          PULL_REQUEST: ${{ inputs.pull_request || github.event.pull_request.number }}
+        run: |
+          sha="${GIVEN_SHA:-$(gh pr view "$PULL_REQUEST" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)}"
+          runs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs" \
+            --jq '.check_runs[] | select(.name | startswith("test-bot")) | "\(.conclusion) \(.name)"')"
+          echo "$runs"
+          [[ -n "$runs" ]] || { echo "::error::no test-bot run on $sha"; exit 1; }
+          if grep -qv '^success ' <<< "$runs"; then
+            echo "::error::test-bot did not succeed on every job of $sha"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
       - name: Pull bottles
         env:
           HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -53,18 +84,9 @@ jobs:
           HOMEBREW_GIT_COMMITTER_EMAIL: ${{ steps.git_setup.outputs.email }}
           HOMEBREW_GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_GITHUB_PACKAGES_USER: ${{ github.repository_owner }}
-          # On the label trigger both of these come from the pull request, so the publish is
-          # pinned to the commit that was tested. A push after labelling fails the sha check
-          # instead of publishing something no CI has seen.
-          HEAD_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
           PULL_REQUEST: ${{ inputs.pull_request || github.event.pull_request.number }}
-        run: |
-          if [[ -n "$HEAD_SHA" ]]
-          then
-            brew pr-pull --debug --tap="$GITHUB_REPOSITORY" --head-sha="$HEAD_SHA" "$PULL_REQUEST"
-          else
-            brew pr-pull --debug --tap="$GITHUB_REPOSITORY" "$PULL_REQUEST"
-          fi
+        run: brew pr-pull --debug --tap="$GITHUB_REPOSITORY" --head-sha="$HEAD_SHA" "$PULL_REQUEST"
 
       - name: Push commits
         uses: Homebrew/actions/git-try-push@fd832223f9f99ebf0244dd20658680e5d4aca049 # 2026.08.03.2
