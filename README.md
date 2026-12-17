@@ -42,14 +42,15 @@ souther doc --search "newtype"
 
 ## Releasing a new version
 
-`brew bump-formula-pr` writes the bump and opens the pull request. The formula pins `version`, so
-pass it — Homebrew would otherwise read a release candidate's URL as plain `0.1.0`:
+`brew bump-formula-pr` writes the bump and opens the pull request. The URL is the one
+`Formula/souther.rb` names, at the new tag, and its sha256 is the line for that asset in the
+release's `SHA256SUMS`. Homebrew reads the version off the tag in the URL, so none is passed: a
+`version` line beside a URL that already says it is what `brew audit` refuses as redundant.
 
 ```sh
 brew bump-formula-pr souther-lang/souther/souther \
-  --url=https://github.com/souther-lang/souther/releases/download/vX.Y.Z/souther.jar \
-  --sha256=<the jar's sha256> \
-  --version=X.Y.Z
+  --url=https://github.com/souther-lang/souther/releases/download/vX.Y.Z/<the asset the formula names> \
+  --sha256=<its sha256>
 ```
 
 It drops any `revision` line, since a new version supersedes the rebuild the revision stood for.
