@@ -35,7 +35,12 @@ class Souther < Formula
       let greet (name) = String.append("Hello, ", name)
     SOU
 
-    assert_equal "\"Hello, world\"",
-                 shell_output("#{bin}/souther run #{testpath}/hello.sou --input '\"world\"'").strip
+    # As a user's shell runs it: brew test puts the dependencies' bin on PATH and may name a
+    # JAVA_HOME, and either would let a launcher that looks for `java` on PATH pass here and fail
+    # there. With neither, only the Java bin/souther names is found.
+    with_env(PATH: "/usr/bin:/bin", JAVA_HOME: nil) do
+      assert_equal "\"Hello, world\"",
+                   shell_output("#{bin}/souther run #{testpath}/hello.sou --input '\"world\"'").strip
+    end
   end
 end
