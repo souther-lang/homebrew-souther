@@ -63,16 +63,41 @@ to a release on this repository, commits the `bottle do` block, pushes to `main`
 request and deletes its branch.
 
 What is published is decided by `bin/what-to-publish.sh` before anything is: the pull request at
-the commit the label saw, and the newest run of `tests.yml` on that commit. `brew pr-pull` picks
-its run by the same rule, and the bottles are downloaded first and published only once the same
-decision, taken again, names the same run.
+the commit the label saw, and the bottles artifacts, by id and digest, of the newest run of
+`tests.yml` on that commit. `brew pr-pull` downloads the bottles and publishes nothing yet. The
+decision is then taken again and has to come out the same, and `bin/what-was-pulled.sh` requires
+the downloaded files to be byte for byte the decided artifacts' files, whichever run `brew pr-pull`
+picked by its own rule. Only then are the bottles published.
 
-The script refuses a draft, a pull request into a branch other than `main` or labelled
+The decision refuses a draft, a pull request into a branch other than `main` or labelled
 `CI-syntax-only` or `CI-no-bottles`, a head that has moved, and a branch with another open pull
 request. It refuses a newest run that was not made for this pull request into `main` (from another
 branch, by a push, or before its base was last changed), that has not completed or did not succeed,
-or that did not upload bottles for exactly its test-bot jobs. A closed pull request was published
-already, and is left alone. The branch is deleted only while it still names the published commit.
+or whose bottles are not exactly `bottles_<os>` for each system in the test-bot matrix of `main`'s
+`tests.yml`, or have expired. A closed pull request was published already, and is left alone. The branch is deleted
+only while it still names the published commit.
+
+A publish stops at the first step that fails, and what to do depends on which.
+
+- Up to `Hold what was pulled to what was decided`, nothing is published: fix the cause and label
+  again.
+- At `Upload bottles`, what is left depends on the release. A new version's bottles go to a draft
+  release that is published only once all are uploaded, and labelling again uploads to that draft
+  and replaces what it holds. A rebuild's bottles go to the version's release, which is published
+  and holds the bottles `main` installs now: never delete it. Delete only the assets this publish
+  uploaded, those named by the `filename` of each bottle in the decided artifacts' `.bottle.json`
+  files (not their `local_filename`, which is the file's name in the artifact), then label again,
+  since a published release takes no second asset of the same name.
+- At `Push commits`, the bottles are in the release and `main` does not name them, and labelling
+  again fails at the upload. Write the commit by hand as `brew pr-upload` writes it. In a checkout
+  of `main` tapped as `souther-lang/souther`, apply the pull request with
+  `brew pr-pull --no-upload --tap=souther-lang/souther --head-sha=<sha> <number>`. Download each
+  artifact the run decided on by the id its `Decide what to publish` step prints, with
+  `gh api repos/souther-lang/homebrew-souther/actions/artifacts/<id>/zip > <id>.zip`, and unzip
+  them into one directory. Run `brew bottle --merge --write *.bottle.json` there, check the
+  `bottle do` block against the release, and push to `main`.
+- At `Delete branch`, the publish is done. The step says why the branch was left, and it can be
+  deleted by hand.
 
 A pull request from a fork is not published by a label. Someone who has read it publishes it from
 the Actions tab: run `brew pr-pull` from `main` with the pull request's number and the full commit

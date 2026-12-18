@@ -64,12 +64,11 @@ jobs:
         id: git_setup
         uses: Homebrew/actions/git-user-config@9938643fc0d849caeb9950072e7d54294e160eb2 # 2026.12.14.1
 
-      # Decides what this publish is: the pull request at one commit, and the run of tests.yml whose
-      # bottles are published. brew pr-pull is held to the commit and picks its run by the same
-      # rule, and the step after it takes the decision again, so nothing is published from another
-      # run. bin/what-to-publish.sh says what it holds. It is main's copy, as this workflow is, and is
-      # kept outside the tap: pr-pull applies the pull request to the tap, and the pull request may
-      # change the script.
+      # Decides what this publish is: the pull request at one commit, and the bottles artifacts one
+      # run of tests.yml uploaded, by id and digest. bin/what-to-publish.sh says what it holds. The
+      # scripts and tests.yml, which says which systems are bottled, are main's copies, as this
+      # workflow is, and are kept outside the tap: pr-pull applies the pull request to the tap, and
+      # the pull request may change them.
       - name: Decide what to publish
         id: decided
         env:
@@ -77,12 +76,14 @@ jobs:
           GIVEN_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha }}
           PULL_REQUEST: ${{ inputs.pull_request || github.event.pull_request.number }}
         run: |
-          cp bin/what-to-publish.sh "$RUNNER_TEMP/what-to-publish.sh"
-          "$RUNNER_TEMP/what-to-publish.sh" "$PULL_REQUEST" "$GIVEN_SHA" | tee -a "$GITHUB_OUTPUT"
+          cp bin/what-to-publish.sh bin/what-was-pulled.sh .github/workflows/tests.yml "$RUNNER_TEMP/"
+          "$RUNNER_TEMP/what-to-publish.sh" "$PULL_REQUEST" "$GIVEN_SHA" "$RUNNER_TEMP/tests.yml" \
+            >"$RUNNER_TEMP/decided"
+          tee -a "$GITHUB_OUTPUT" <"$RUNNER_TEMP/decided"
 
       # Applies the pull request to the tap and downloads the bottles, and publishes nothing yet:
       # brew pr-pull checks the head against the decided commit before it downloads, and downloads
-      # from the newest run of tests.yml on it. It keeps the bottles and names their directory.
+      # from the run it picks itself. It keeps the bottles and names their directory.
       - name: Pull bottles
         id: pulled
         if: steps.decided.outputs.publish == 'true'
@@ -96,22 +97,27 @@ jobs:
           brew pr-pull --debug --no-upload --retain-bottle-dir \
             --tap="$GITHUB_REPOSITORY" --head-sha="$HEAD_SHA" "$PULL_REQUEST"
 
-      # The same decision taken again must come out the same before anything is published: a push
-      # to the branch or a new run of tests.yml while the bottles were pulled means the bottles may
-      # be another run's, and then no release is made and main is left as it was.
+      # Nothing is published until two things hold. The decision, taken again, prints the same: no
+      # push, new run, new attempt or new artifact came while the bottles were pulled. And the
+      # files pr-pull downloaded are byte for byte the decided artifacts' files, whatever run
+      # pr-pull picked. Otherwise no release is made and main is left as it was.
       - name: Hold what was pulled to what was decided
         if: steps.decided.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DECIDED_SHA: ${{ steps.decided.outputs.sha }}
-          DECIDED_RUN: ${{ steps.decided.outputs.run }}
+          ARTIFACTS: ${{ steps.decided.outputs.artifacts }}
+          BOTTLES: ${{ steps.pulled.outputs.bottle_path }}
           PULL_REQUEST: ${{ inputs.pull_request || github.event.pull_request.number }}
         run: |
-          now="$("$RUNNER_TEMP/what-to-publish.sh" "$PULL_REQUEST" "$DECIDED_SHA")"
-          grep -qxF "run=$DECIDED_RUN" <<< "$now" || {
-            echo "::error::#$PULL_REQUEST changed while its bottles were pulled: $now"
+          "$RUNNER_TEMP/what-to-publish.sh" "$PULL_REQUEST" "$DECIDED_SHA" "$RUNNER_TEMP/tests.yml" \
+            >"$RUNNER_TEMP/again"
+          if ! diff "$RUNNER_TEMP/decided" "$RUNNER_TEMP/again"
+          then
+            echo "::error::#$PULL_REQUEST changed while its bottles were pulled"
             exit 1
-          }
+          fi
+          "$RUNNER_TEMP/what-was-pulled.sh" "$BOTTLES" "$ARTIFACTS"
 
       # Publishes the bottles to a release and commits the `bottle do` block to the tap.
       - name: Upload bottles
