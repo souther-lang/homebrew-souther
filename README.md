@@ -60,4 +60,20 @@ revision stood for. The `bottle do` block stays and is rewritten when the bottle
 `brew test-bot` then builds a bottle on macOS and Linux, installs from it and runs the formula's
 test. Once every test-bot job is green, label the pull request `pr-pull`. That publishes the bottles
 to a release on this repository, commits the `bottle do` block, pushes to `main`, closes the pull
-request and deletes its branch. A head whose test-bot jobs did not all succeed is refused.
+request and deletes its branch.
+
+What is published is decided by `bin/what-to-publish.sh` before anything is: the pull request at
+the commit the label saw, and the newest run of `tests.yml` on that commit. `brew pr-pull` picks
+its run by the same rule, and the bottles are downloaded first and published only once the same
+decision, taken again, names the same run.
+
+The script refuses a draft, a pull request into a branch other than `main` or labelled
+`CI-syntax-only` or `CI-no-bottles`, a head that has moved, and a branch with another open pull
+request. It refuses a newest run that was not made for this pull request into `main` (from another
+branch, by a push, or before its base was last changed), that has not completed or did not succeed,
+or that did not upload bottles for exactly its test-bot jobs. A closed pull request was published
+already, and is left alone. The branch is deleted only while it still names the published commit.
+
+A pull request from a fork is not published by a label. Someone who has read it publishes it from
+the Actions tab: run `brew pr-pull` from `main` with the pull request's number and the full commit
+that was read. The same decision holds for it.

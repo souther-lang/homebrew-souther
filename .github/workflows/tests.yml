@@ -14,6 +14,18 @@ defaults:
     shell: bash -xeuo pipefail {0}
 
 jobs:
+  # What a publish decides to publish, held to its cases with GitHub's answers written down.
+  publish-decision:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck bin/*.sh
+      - run: bin/test-what-to-publish.sh
+
   test-bot:
     strategy:
       matrix:
