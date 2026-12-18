@@ -2,13 +2,27 @@
 name: brew pr-pull
 
 on:
+  # Labelling `pr-pull` publishes a pull request from a branch of this repository. Only someone who
+  # can label (triage or write access) starts it. A fork's pull request is never published by a
+  # label: brew pr-pull evaluates the pull request's formula, and its bottles are what the pull
+  # request's own tests.yml uploaded, both with this workflow's write token, so a fork's would run
+  # code and publish bytes nobody here wrote.
+  pull_request_target:
+    branches:
+      - main
+    types:
+      - labeled
+  # The manual way in: for a pull request whose label event has already been spent, and for a fork's
+  # pull request someone has read through and chooses to publish. The commit is named, because the
+  # head when the run starts may be one nobody has read.
   workflow_dispatch:
     inputs:
       pull_request:
         description: Pull request number
         required: true
       head_sha:
-        description: Expected pull request head commit SHA (optional)
+        description: The pull request's head commit that is to be published, in full
+        required: true
 
 permissions: {}
 
@@ -18,6 +32,20 @@ defaults:
 
 jobs:
   pr-pull:
+    # Only from main: setup-homebrew checks out the ref the run is from as the tap's main, pr-pull
+    # applies the pull request on top of it, and that is what is pushed to main, so a run from any
+    # other branch would push that branch's commits too, with its own copy of this workflow. For a
+    # label, the label event of `pr-pull` itself, and not of any label added while it is there.
+    if: >
+      github.ref == 'refs/heads/main' && (
+        github.event_name == 'workflow_dispatch' || (
+          github.event.label.name == 'pr-pull' &&
+          github.event.pull_request.head.repo.full_name == github.repository))
+    # One publish of a pull request at a time; a second waits, then finds the pull request closed
+    # and does nothing.
+    concurrency:
+      group: pr-pull-${{ inputs.pull_request || github.event.pull_request.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -36,24 +64,97 @@ jobs:
         id: git_setup
         uses: Homebrew/actions/git-user-config@9938643fc0d849caeb9950072e7d54294e160eb2 # 2026.12.14.1
 
+      # Decides what this publish is: the pull request at one commit, and the bottles artifacts one
+      # run of tests.yml uploaded, by id and digest. bin/what-to-publish.sh says what it holds. The
+      # scripts and tests.yml, which says which systems are bottled, are main's copies, as this
+      # workflow is, and are kept outside the tap: pr-pull applies the pull request to the tap, and
+      # the pull request may change them.
+      - name: Decide what to publish
+        id: decided
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GIVEN_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha }}
+          PULL_REQUEST: ${{ inputs.pull_request || github.event.pull_request.number }}
+        run: |
+          cp bin/what-to-publish.sh bin/what-was-pulled.sh .github/workflows/tests.yml "$RUNNER_TEMP/"
+          "$RUNNER_TEMP/what-to-publish.sh" "$PULL_REQUEST" "$GIVEN_SHA" "$RUNNER_TEMP/tests.yml" \
+            >"$RUNNER_TEMP/decided"
+          tee -a "$GITHUB_OUTPUT" <"$RUNNER_TEMP/decided"
+
+      # Applies the pull request to the tap and downloads the bottles, and publishes nothing yet:
+      # brew pr-pull checks the head against the decided commit before it downloads, and downloads
+      # from the run it picks itself. It keeps the bottles and names their directory.
       - name: Pull bottles
+        id: pulled
+        if: steps.decided.outputs.publish == 'true'
+        env:
+          HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_GIT_COMMITTER_NAME: ${{ steps.git_setup.outputs.name }}
+          HOMEBREW_GIT_COMMITTER_EMAIL: ${{ steps.git_setup.outputs.email }}
+          HEAD_SHA: ${{ steps.decided.outputs.sha }}
+          PULL_REQUEST: ${{ inputs.pull_request || github.event.pull_request.number }}
+        run: |
+          brew pr-pull --debug --no-upload --retain-bottle-dir \
+            --tap="$GITHUB_REPOSITORY" --head-sha="$HEAD_SHA" "$PULL_REQUEST"
+
+      # Nothing is published until two things hold. The decision, taken again, prints the same: no
+      # push, new run, new attempt or new artifact came while the bottles were pulled. And the
+      # files pr-pull downloaded are byte for byte the decided artifacts' files, whatever run
+      # pr-pull picked. Otherwise no release is made and main is left as it was.
+      - name: Hold what was pulled to what was decided
+        if: steps.decided.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DECIDED_SHA: ${{ steps.decided.outputs.sha }}
+          ARTIFACTS: ${{ steps.decided.outputs.artifacts }}
+          BOTTLES: ${{ steps.pulled.outputs.bottle_path }}
+          PULL_REQUEST: ${{ inputs.pull_request || github.event.pull_request.number }}
+        run: |
+          "$RUNNER_TEMP/what-to-publish.sh" "$PULL_REQUEST" "$DECIDED_SHA" "$RUNNER_TEMP/tests.yml" \
+            >"$RUNNER_TEMP/again"
+          if ! diff "$RUNNER_TEMP/decided" "$RUNNER_TEMP/again"
+          then
+            echo "::error::#$PULL_REQUEST changed while its bottles were pulled"
+            exit 1
+          fi
+          "$RUNNER_TEMP/what-was-pulled.sh" "$BOTTLES" "$ARTIFACTS"
+
+      # Publishes the bottles to a release and commits the `bottle do` block to the tap.
+      - name: Upload bottles
+        if: steps.decided.outputs.publish == 'true'
+        working-directory: ${{ steps.pulled.outputs.bottle_path }}
         env:
           HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_GIT_COMMITTER_NAME: ${{ steps.git_setup.outputs.name }}
           HOMEBREW_GIT_COMMITTER_EMAIL: ${{ steps.git_setup.outputs.email }}
           HOMEBREW_GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_GITHUB_PACKAGES_USER: ${{ github.repository_owner }}
-          HEAD_SHA: ${{ inputs.head_sha }}
-          PULL_REQUEST: ${{ inputs.pull_request }}
-        run: |
-          if [[ -n "$HEAD_SHA" ]]
-          then
-            brew pr-pull --debug --tap="$GITHUB_REPOSITORY" --head-sha="$HEAD_SHA" "$PULL_REQUEST"
-          else
-            brew pr-pull --debug --tap="$GITHUB_REPOSITORY" "$PULL_REQUEST"
-          fi
+        run: brew pr-upload --debug
 
       - name: Push commits
+        if: steps.decided.outputs.publish == 'true'
         uses: Homebrew/actions/git-try-push@9938643fc0d849caeb9950072e7d54294e160eb2 # 2026.12.14.1
         with:
           branch: main
+
+      # Deletes the branch only while it still names the published commit: a commit pushed to it
+      # after the decision is someone's work, and the branch stays with it. The publish is done by
+      # then, so a branch that moved or is already gone is a warning; any other failure to delete
+      # fails the step.
+      - name: Delete branch
+        if: steps.decided.outputs.publish == 'true' && steps.decided.outputs.own == 'true'
+        env:
+          BRANCH: ${{ steps.decided.outputs.branch }}
+          DECIDED_SHA: ${{ steps.decided.outputs.sha }}
+        run: |
+          ref="refs/heads/$BRANCH"
+          git push --force-with-lease="$ref:$DECIDED_SHA" origin ":$ref" && exit 0
+          now="$(git ls-remote origin "$ref")"
+          if [ -z "$now" ]; then
+            echo "::warning::$BRANCH was already deleted"
+          elif [ "${now%%[[:space:]]*}" != "$DECIDED_SHA" ]; then
+            echo "::warning::$BRANCH was left: it names ${now%%[[:space:]]*}, not $DECIDED_SHA, the published commit"
+          else
+            echo "::error::$BRANCH still names $DECIDED_SHA and could not be deleted"
+            exit 1
+          fi
