@@ -1,8 +1,11 @@
 class Souther < Formula
   desc "Small JVM language for building closed, executable business models"
   homepage "https://github.com/souther-lang/souther"
-  url "https://github.com/souther-lang/souther/releases/download/v0.5.0/souther.jar"
-  sha256 "504945376706aea5c03343a4dd32e0a40f266324b6814680117701b507e50385"
+  # The release's own launcher with the jar appended, so what the JVM is started with (its stack, its
+  # object layout, a UTF-8 locale where none is set) and the oldest Java that is let run it are the
+  # build's, and stated nowhere here.
+  url "https://github.com/souther-lang/souther/releases/download/v0.5.0/souther"
+  sha256 "556cf2848bcc4e8ae545532d85070eb194b073d86a610134eb99c0f7417b9021"
   license "EPL-2.0"
   # The release candidates were given a scheme so that they would outrank the version they carried,
   # and a scheme cannot be given back: audit refuses a decrease, and an installed formula's own
@@ -18,8 +21,11 @@ class Souther < Formula
   depends_on "openjdk"
 
   def install
-    libexec.install "souther.jar"
-    bin.write_jar_script libexec/"souther.jar", "souther", "-Xss4m", java_version: "25+"
+    chmod 0755, "souther"
+    libexec.install "souther"
+    # The launcher runs the Java JAVA_HOME names. That is the openjdk this formula depends on unless
+    # the environment already names one, and the launcher refuses a Java older than the build needs.
+    (bin/"souther").write_env_script libexec/"souther", Language::Java.overridable_java_home_env
   end
 
   test do
@@ -29,7 +35,19 @@ class Souther < Formula
       let greet (name) = String.append("Hello, ", name)
     SOU
 
-    assert_equal "\"Hello, world\"",
-                 shell_output("#{bin}/souther run #{testpath}/hello.sou --input '\"world\"'").strip
+    # As a user's shell runs it, with some other `java` first on PATH. brew test puts the
+    # dependencies' bin on PATH, and macOS's /usr/bin/java runs the JAVA_HOME bin/souther sets, so
+    # without that other `java` a launcher that runs whatever `java` PATH finds would pass here and
+    # run the user's. It has to run the Java bin/souther names.
+    (testpath/"other/java").write <<~SH
+      #!/bin/sh
+      echo "the java first on PATH was run" >&2
+      exit 1
+    SH
+    chmod 0755, testpath/"other/java"
+    with_env(PATH: "#{testpath}/other:/usr/bin:/bin", JAVA_HOME: nil) do
+      assert_equal "\"Hello, world\"",
+                   shell_output("#{bin}/souther run #{testpath}/hello.sou --input '\"world\"'").strip
+    end
   end
 end
