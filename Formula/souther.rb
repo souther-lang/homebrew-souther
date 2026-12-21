@@ -10,9 +10,9 @@ class Souther < Formula
   version_scheme 1
 
   bottle do
-    root_url "https://github.com/souther-lang/homebrew-souther/releases/download/souther-0.5.0"
-    sha256 cellar: :any_skip_relocation, arm64_tahoe:  "fe97227f3c3e15ad235a046080f573352ee40e10998d400c754a3023d3483ef4"
-    sha256 cellar: :any_skip_relocation, x86_64_linux: "2c8f74a901ac455790c0e0757d5cc3f939d50287158116037c69f0067265341f"
+    root_url "https://github.com/souther-lang/homebrew-souther/releases/download/souther-0.5.1"
+    sha256 cellar: :any_skip_relocation, arm64_tahoe:  "f91a0f8b45b03d90145c4a8bdb13123829a9312bf7f1130f6ab0e460c4437338"
+    sha256 cellar: :any_skip_relocation, x86_64_linux: "a1f863e6ccca2ac858a39eb3d93799439c0770a0d70f0d8d6e5c554c8a49f954"
   end
 
   depends_on "openjdk"
