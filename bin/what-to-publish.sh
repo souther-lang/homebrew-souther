@@ -10,7 +10,7 @@
 # artifacts' bytes before anything is published. pr-pull picks its run by a rule of its own (the
 # last check suite of tests.yml on the commit, whatever its conclusion), so it is the bytes, not
 # the rule, that say it picked the decided artifacts.
-# <sha> is the commit someone chose: the head the label saw, or the one the dispatch names. There
+# <sha> is the commit someone chose, the one the dispatch names. There
 # is no default, because the head now is a commit nobody chose. <main's tests.yml> says which
 # systems are bottled; a pull_request run runs the pull request's own copy, which may test fewer.
 #
