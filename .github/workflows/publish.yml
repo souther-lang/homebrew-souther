@@ -2,19 +2,11 @@
 name: brew pr-pull
 
 on:
-  # Labelling `pr-pull` publishes a pull request from a branch of this repository. Only someone who
-  # can label (triage or write access) starts it. A fork's pull request is never published by a
-  # label: brew pr-pull evaluates the pull request's formula, and its bottles are what the pull
-  # request's own tests.yml uploaded, both with this workflow's write token, so a fork's would run
-  # code and publish bytes nobody here wrote.
-  pull_request_target:
-    branches:
-      - main
-    types:
-      - labeled
-  # The manual way in: for a pull request whose label event has already been spent, and for a fork's
-  # pull request someone has read through and chooses to publish. The commit is named, because the
-  # head when the run starts may be one nobody has read.
+  # Started by hand, by someone with write access, naming the pull request and the commit that was
+  # read. No event a pull request raises starts it: brew pr-pull evaluates the pull request's
+  # formula with this workflow's write token, so what starts a publish is a person's choice and not
+  # something a pull request can do. The commit is named, because the head when the run starts may
+  # be one nobody has read.
   workflow_dispatch:
     inputs:
       pull_request:
@@ -34,17 +26,12 @@ jobs:
   pr-pull:
     # Only from main: setup-homebrew checks out the ref the run is from as the tap's main, pr-pull
     # applies the pull request on top of it, and that is what is pushed to main, so a run from any
-    # other branch would push that branch's commits too, with its own copy of this workflow. For a
-    # label, the label event of `pr-pull` itself, and not of any label added while it is there.
-    if: >
-      github.ref == 'refs/heads/main' && (
-        github.event_name == 'workflow_dispatch' || (
-          github.event.label.name == 'pr-pull' &&
-          github.event.pull_request.head.repo.full_name == github.repository))
+    # other branch would push that branch's commits too, with its own copy of this workflow.
+    if: github.ref == 'refs/heads/main'
     # One publish of a pull request at a time; a second waits, then finds the pull request closed
     # and does nothing.
     concurrency:
-      group: pr-pull-${{ inputs.pull_request || github.event.pull_request.number }}
+      group: pr-pull-${{ inputs.pull_request }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
@@ -73,8 +60,8 @@ jobs:
         id: decided
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GIVEN_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha }}
-          PULL_REQUEST: ${{ inputs.pull_request || github.event.pull_request.number }}
+          GIVEN_SHA: ${{ inputs.head_sha }}
+          PULL_REQUEST: ${{ inputs.pull_request }}
         run: |
           cp bin/what-to-publish.sh bin/what-was-pulled.sh .github/workflows/tests.yml "$RUNNER_TEMP/"
           "$RUNNER_TEMP/what-to-publish.sh" "$PULL_REQUEST" "$GIVEN_SHA" "$RUNNER_TEMP/tests.yml" \
@@ -92,7 +79,7 @@ jobs:
           HOMEBREW_GIT_COMMITTER_NAME: ${{ steps.git_setup.outputs.name }}
           HOMEBREW_GIT_COMMITTER_EMAIL: ${{ steps.git_setup.outputs.email }}
           HEAD_SHA: ${{ steps.decided.outputs.sha }}
-          PULL_REQUEST: ${{ inputs.pull_request || github.event.pull_request.number }}
+          PULL_REQUEST: ${{ inputs.pull_request }}
         run: |
           brew pr-pull --debug --no-upload --retain-bottle-dir \
             --tap="$GITHUB_REPOSITORY" --head-sha="$HEAD_SHA" "$PULL_REQUEST"
@@ -108,7 +95,7 @@ jobs:
           DECIDED_SHA: ${{ steps.decided.outputs.sha }}
           ARTIFACTS: ${{ steps.decided.outputs.artifacts }}
           BOTTLES: ${{ steps.pulled.outputs.bottle_path }}
-          PULL_REQUEST: ${{ inputs.pull_request || github.event.pull_request.number }}
+          PULL_REQUEST: ${{ inputs.pull_request }}
         run: |
           "$RUNNER_TEMP/what-to-publish.sh" "$PULL_REQUEST" "$DECIDED_SHA" "$RUNNER_TEMP/tests.yml" \
             >"$RUNNER_TEMP/again"
