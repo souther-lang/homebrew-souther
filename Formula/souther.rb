@@ -1,8 +1,8 @@
 class Souther < Formula
   desc "Small JVM language for building closed, executable business models"
   homepage "https://github.com/souther-lang/souther"
-  url "https://github.com/souther-lang/souther/releases/download/v0.5.0/souther.jar"
-  sha256 "504945376706aea5c03343a4dd32e0a40f266324b6814680117701b507e50385"
+  url "https://github.com/souther-lang/souther/releases/download/v0.5.1/souther.jar"
+  sha256 "3166d8e2887e6b78265917cd9b62e6fd5bdcbbf2690714662a12c06ead5c53a3"
   license "EPL-2.0"
   # The release candidates were given a scheme so that they would outrank the version they carried,
   # and a scheme cannot be given back: audit refuses a decrease, and an installed formula's own
